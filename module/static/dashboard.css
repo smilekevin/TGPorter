@@ -1,8 +1,9 @@
 /* The dashboard keeps native controls and the existing utility layout. */
 body.bg-gray-50 { background: #f3f6fb; color: #17243b; -webkit-font-smoothing: antialiased; }
-.dashboard-header { background: #fff; box-shadow: 0 4px 24px rgb(31 51 86 / 5%); }
+.dashboard-header { background: #fff; border-bottom: 1px solid #e5e7eb; box-shadow: 0 4px 24px rgb(31 51 86 / 5%); }
 .dashboard-header header { border-top: 3px solid #2563eb; box-shadow: none; }
 .dashboard-header h1 { letter-spacing: -.035em; }
+.dashboard-shell { position: relative; }
 .download-metrics { display: inline-flex; align-items: center; gap: 8px; padding: 4px 9px; border-radius: 7px; background: #f1f5f9; color: #475569; font-size: 12px; white-space: nowrap; }
 .download-metrics svg { flex: none; }
 .download-navigation-row { display: flex; align-items: center; }
@@ -30,6 +31,8 @@ button, a, input, select { -webkit-tap-highlight-color: transparent; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #93c5fd; outline-offset: 3px; }
 @media (max-width: 639px) {
     .submission-panel input { flex-basis: 60%; }
+}
+@media (max-width: 639px) and (orientation: portrait) {
     .dashboard-toast { bottom: calc(6rem + env(safe-area-inset-bottom)); left: 16px; right: 16px; text-align: center; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -90,25 +93,214 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     .mobile-download-tabs svg { width: 18px; height: 18px; }
 }
 
-/* Short landscape screens need the header to scroll away with the page. */
-@media (max-height: 500px) and (orientation: landscape) {
-    .dashboard-header.sticky { position: static; }
+@media (orientation: portrait) {
+    .dashboard-shell .download-navigation { position: sticky; top: var(--dashboard-header-height, 108px); z-index: 25; }
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1023px) and (orientation: portrait) {
     .download-navigation .download-metrics > span:last-child { display: none; }
-}
-@media (max-width: 639px) and (orientation: landscape) {
-    .dashboard-header .download-navigation { display: block; }
-    .mobile-download-nav { display: none; }
 }
 
 /* Measure the top row at full width even while bottom navigation is in use. */
-.dashboard-header .download-navigation.navigation-collapsed { display: block; position: absolute; top: 0; left: 0; width: 100%; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.dashboard-shell .download-navigation.navigation-collapsed { display: block; position: absolute; top: 0; left: 0; width: 100%; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
 .mobile-download-nav.navigation-fallback { display: block; }
 .mobile-download-nav.navigation-fallback .mobile-download-tabs { height: 48px; }
 .navigation-fallback .dashboard-main { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)) !important; }
 .navigation-fallback .dashboard-toast { bottom: calc(6rem + env(safe-area-inset-bottom)); }
+
+/* Place task tabs in a sticky side rail across desktop and mobile landscape viewports. */
+@media (orientation: landscape) {
+    .dashboard-header .page-container {
+        padding-left: max(24px, env(safe-area-inset-left));
+        padding-right: max(24px, env(safe-area-inset-right));
+    }
+    .dashboard-shell {
+        box-sizing: border-box;
+        width: 100%;
+        max-width: 80rem;
+        margin-left: auto;
+        margin-right: auto;
+        padding: 24px max(24px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+        display: grid;
+        grid-template-columns: 220px minmax(0, 1fr);
+        gap: 24px;
+        align-items: start;
+    }
+    .dashboard-shell .download-navigation {
+        display: block;
+        position: sticky;
+        top: calc(var(--dashboard-header-height, 112px) + 20px);
+        max-height: calc(100dvh - var(--dashboard-header-height, 112px) - 36px);
+        overflow-y: auto;
+        padding: 10px;
+        background: #fff;
+        border: 1px solid #e3e9f2;
+        border-radius: 16px;
+        box-shadow: 0 2px 6px rgb(31 51 86 / 3%);
+    }
+    .dashboard-shell .download-navigation-row {
+        max-width: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+    }
+    .dashboard-shell .download-tabs {
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        overflow: visible;
+    }
+    .dashboard-shell .download-tabs > button {
+        width: 100%;
+        padding: 10px 12px;
+        border: 0;
+        border-radius: 10px;
+        text-align: left;
+        font-size: 14px;
+        line-height: 20px;
+    }
+    .dashboard-shell .download-tabs > button.tab-active {
+        border-bottom: 0;
+        background: #eff6ff;
+        color: #1d4ed8;
+        font-weight: 600;
+    }
+    .dashboard-shell .download-tabs > button.tab-inactive {
+        border-bottom: 0;
+        color: #475569;
+    }
+    .dashboard-shell .download-tabs > button.tab-inactive:hover {
+        border-bottom: 0;
+        background: #f3f7ff;
+        color: #1d4ed8;
+    }
+    .dashboard-shell .download-tab-content {
+        width: 100%;
+        min-width: 0;
+    }
+    .dashboard-shell .download-tab-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .dashboard-shell .download-tab-badge {
+        margin-left: auto;
+        flex: none;
+    }
+    .dashboard-shell .download-navigation .download-metrics {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: center;
+        column-gap: 6px;
+        row-gap: 4px;
+        margin-left: 0;
+        padding: 10px 12px;
+        border: 1px solid #edf2f7;
+        border-radius: 10px;
+        background: #f8fafc;
+        white-space: normal;
+    }
+    .dashboard-shell .download-navigation .download-metrics > span:last-child {
+        grid-column: 1 / -1;
+        font-size: 11px;
+        line-height: 15px;
+        color: #64748b;
+        overflow-wrap: anywhere;
+    }
+    .dashboard-shell .dashboard-main.page-container {
+        max-width: none;
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+    }
+    .mobile-download-nav {
+        display: none;
+    }
+}
+
+@media (max-width: 1023px) and (orientation: landscape) {
+    .dashboard-shell {
+        grid-template-columns: 192px minmax(0, 1fr);
+        gap: 16px;
+    }
+}
+
+/* Compact side tabs for mobile and short or narrow landscape screens. */
+@media (max-width: 767px) and (orientation: landscape),
+       (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) {
+    .dashboard-header .page-container {
+        padding-left: max(16px, env(safe-area-inset-left));
+        padding-right: max(16px, env(safe-area-inset-right));
+    }
+    .dashboard-shell {
+        grid-template-columns: 164px minmax(0, 1fr);
+        gap: 12px;
+        padding: 12px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    }
+    .dashboard-shell .download-navigation {
+        top: calc(var(--dashboard-header-height, 108px) + 12px);
+        max-height: calc(100dvh - var(--dashboard-header-height, 108px) - 24px);
+        padding: 6px;
+        border-radius: 12px;
+    }
+    .dashboard-shell .download-navigation-row {
+        gap: 6px;
+    }
+    .dashboard-shell .download-tabs {
+        gap: 2px;
+    }
+    .dashboard-shell .download-tabs > button {
+        padding: 7px 8px;
+        border-radius: 8px;
+        font-size: 12px;
+        line-height: 16px;
+    }
+    .dashboard-shell .download-tab-content {
+        gap: 6px;
+    }
+    .dashboard-shell .download-tab-badge {
+        padding: 1px 6px;
+        font-size: 11px;
+        min-width: 1.25rem;
+    }
+    .dashboard-shell .download-navigation .download-metrics {
+        padding: 6px 8px;
+        border-radius: 8px;
+        font-size: 11px;
+    }
+}
+
+@media (max-width: 639px) and (orientation: landscape) {
+    .dashboard-shell {
+        grid-template-columns: 156px minmax(0, 1fr);
+        gap: 10px;
+        padding-left: max(12px, env(safe-area-inset-left));
+        padding-right: max(12px, env(safe-area-inset-right));
+    }
+    .dashboard-shell .download-tabs > button {
+        padding: 7px;
+    }
+    .dashboard-shell .download-tab-content {
+        gap: 5px;
+    }
+}
+
+/* Short landscape screens let the header scroll away so the side rail pins near the top. */
+@media (max-height: 500px) and (orientation: landscape) {
+    .dashboard-header.sticky { position: static; }
+    .dashboard-shell .download-navigation {
+        top: 12px;
+        max-height: calc(100dvh - 24px);
+    }
+    .dashboard-shell .download-navigation .download-metrics > span:last-child {
+        display: none;
+    }
+}
 
 /* All task tabs use the same list, card, empty state and entrance animation. */
 .task-list-cards { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 12px; }

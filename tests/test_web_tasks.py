@@ -500,36 +500,62 @@ assert.equal(ui.taskSearch, 'video');
     @unittest.skipUnless(shutil.which('node'), 'Node.js required')
     def test_navigation_falls_back_on_overflow_and_restores_when_space_returns(self):
         html = self.client.get('/').get_data(as_text=True)
+        self.assertIn('class="dashboard-shell"', html)
+        self.assertIn(':aria-orientation="navigationSide ? \'vertical\' : \'horizontal\'"', html)
         script = re.findall(r'<script>(.*?)</script>', html, re.DOTALL)[-1]
         result = subprocess.run(['node', '-e', '''
 const assert = require('node:assert/strict');
 global.WebI18n = {language: 'en', t: text => text};
-let portrait = false;
-global.window = {matchMedia: () => ({matches: portrait})};
+let landscape = false;
+let portraitPhone = false;
+const styles = {};
+global.document = {
+    documentElement: {style: {setProperty: (k, v) => { styles[k] = v; }}},
+};
+global.window = {
+    matchMedia: query => ({
+        matches: query === '(orientation: landscape)' ? landscape : portraitPhone,
+    }),
+};
 ''' + script + '''
 const ui = app();
 const tabs = {clientWidth: 600, scrollWidth: 500};
-ui.$refs = {downloadTabs: tabs};
+const header = {offsetHeight: 112};
+ui.$refs = {downloadTabs: tabs, dashboardHeader: header};
 ui.updateNavigationLayout();
+assert.equal(ui.navigationSide, false);
 assert.equal(ui.navigationCollapsed, false);
-// A longer translation or count must trigger bottom navigation.
+assert.equal(styles['--dashboard-header-height'], '112px');
+// A longer translation or count must trigger bottom navigation in portrait mode.
 tabs.scrollWidth = 650;
 ui.updateNavigationLayout();
+assert.equal(ui.navigationSide, false);
 assert.equal(ui.navigationCollapsed, true);
-// More space restores the same top navigation without clearing selection.
+// Landscape keeps tabs in the side rail instead of collapsing to bottom navigation.
+landscape = true;
+header.offsetHeight = 160;
+ui.updateNavigationLayout();
+assert.equal(ui.navigationSide, true);
+assert.equal(ui.navigationCollapsed, false);
+assert.equal(styles['--dashboard-header-height'], '160px');
+// Returning to portrait with enough room restores top navigation without clearing selection.
+landscape = false;
 ui.selectedTasks = ['active_001'];
 tabs.clientWidth = 700;
 ui.updateNavigationLayout();
+assert.equal(ui.navigationSide, false);
 assert.equal(ui.navigationCollapsed, false);
 assert.deepEqual(ui.selectedTasks, ['active_001']);
-portrait = true;
+portraitPhone = true;
 ui.updateNavigationLayout();
 assert.equal(ui.navigationCollapsed, true);
 // Late resize notifications cannot mutate an unmounted component.
 ui.disposed = true;
-portrait = false;
+portraitPhone = false;
+landscape = true;
 ui.updateNavigationLayout();
 assert.equal(ui.navigationCollapsed, true);
+assert.equal(ui.navigationSide, false);
 '''], text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
 
