@@ -78,14 +78,17 @@
                 <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-width="2" d="M12 5v14M5 12h14"/></svg>
                 <span x-text="t('Submit download')"></span>
             </button>
-            <span class="bot-connection" role="status" aria-live="polite" tabindex="0"
-                  :title="botStatusDetails" :aria-label="botStatusDetails">
-                <span class="bot-connection-badge" :data-state="botStatus.status">
-                    <span class="bot-connection-dot" aria-hidden="true"></span>
-                    <span x-text="t('Telegram Bot')"></span>
-                    <span x-text="botStatusLabel"></span>
+            <div class="submission-status">
+                {% include 'download_metrics.html' %}
+                <span class="bot-connection" role="status" aria-live="polite" tabindex="0"
+                      :title="botStatusDetails" :aria-label="botStatusDetails">
+                    <span class="bot-connection-badge" :data-state="botStatus.status">
+                        <span class="bot-connection-dot" aria-hidden="true"></span>
+                        <span x-text="t('Telegram Bot')"></span>
+                        <span x-text="botStatusLabel"></span>
+                    </span>
                 </span>
-            </span>
+            </div>
         </div>
         <form id="submission-form" x-show="submissionExpanded" @submit.prevent="submitDownload()" class="flex flex-wrap gap-2">
             <label for="download-url" class="sr-only" x-text="t('Telegram post link')"></label>
@@ -220,7 +223,6 @@
                                         </span>
                                     </button>
                 </nav>
-                {% include 'download_metrics.html' %}
             </div>
         </aside>
 
