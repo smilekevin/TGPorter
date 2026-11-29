@@ -130,6 +130,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
         display: block;
         position: sticky;
         top: calc(var(--dashboard-header-height, 112px) + 20px);
+        max-height: calc(100vh - var(--dashboard-header-height, 112px) - 36px);
         max-height: calc(100dvh - var(--dashboard-header-height, 112px) - 36px);
         overflow-y: auto;
         padding: 10px;
@@ -218,7 +219,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
         margin: 0;
         padding: 0;
     }
-    .mobile-download-nav {
+    body .mobile-download-nav {
         display: none;
     }
 }
@@ -244,6 +245,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     }
     .dashboard-shell .download-navigation {
         top: calc(var(--dashboard-header-height, 108px) + 12px);
+        max-height: calc(100vh - var(--dashboard-header-height, 108px) - 24px);
         max-height: calc(100dvh - var(--dashboard-header-height, 108px) - 24px);
         padding: 6px;
         border-radius: 12px;
@@ -295,6 +297,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
     .dashboard-header.sticky { position: static; }
     .dashboard-shell .download-navigation {
         top: 12px;
+        max-height: calc(100vh - 24px);
         max-height: calc(100dvh - 24px);
     }
     .dashboard-shell .download-navigation .download-metrics > span:last-child {

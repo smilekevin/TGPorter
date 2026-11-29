@@ -1,6 +1,7 @@
 """web ui for media download"""
 
 import datetime
+import hashlib
 import hmac
 import logging
 import os
@@ -38,6 +39,41 @@ _flask_app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 # Force Jinja to not cache (belt-and-suspenders: ensure auto-reload really works)
 _flask_app.jinja_env.auto_reload = True
 _flask_app.jinja_env.cache = {}
+
+_STATIC_ASSET_VERSIONS: dict[str, tuple[int, int, str]] = {}
+
+
+def _static_asset_version(static_folder: str, filename: str) -> str:
+    """Return a short content digest so browsers and proxies refetch updated assets."""
+    root = os.path.realpath(static_folder)
+    target = os.path.realpath(os.path.join(root, filename))
+    try:
+        if os.path.commonpath([root, target]) != root:
+            return ""
+        stat = os.stat(target)
+    except (OSError, ValueError):
+        return ""
+    cached = _STATIC_ASSET_VERSIONS.get(target)
+    if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+        return cached[2]
+    try:
+        with open(target, "rb") as stream:
+            digest = hashlib.sha256(stream.read()).hexdigest()[:12]
+    except OSError:
+        return ""
+    _STATIC_ASSET_VERSIONS[target] = (stat.st_mtime_ns, stat.st_size, digest)
+    return digest
+
+
+@_flask_app.url_defaults
+def _add_static_asset_version(endpoint: str, values: dict) -> None:
+    if endpoint != "static" or "v" in values:
+        return
+    filename = values.get("filename")
+    if isinstance(filename, str) and _flask_app.static_folder:
+        version = _static_asset_version(_flask_app.static_folder, filename)
+        if version:
+            values["v"] = version
 
 
 def get_flask_app() -> Flask:

@@ -233,6 +233,7 @@ vm.runInContext(SOURCE, context);
 '''.replace('SOURCE', json.dumps(script)))
 
     def test_production_page_serves_dashboard_assets(self):
+        import tempfile
         from types import SimpleNamespace
         from unittest.mock import patch
         from module import web
@@ -241,11 +242,21 @@ vm.runInContext(SOURCE, context);
         with patch.object(web, '_app', SimpleNamespace(web_login_secret='')):
             client = app.test_client()
             page = client.get('/').get_data(as_text=True)
-            for asset in ('dashboard.css', 'dashboard_polling.js'):
-                self.assertIn('/static/' + asset, page)
-                response = client.get('/static/' + asset)
+            for asset in ('dashboard.css', 'navigation.css', 'dashboard_polling.js'):
+                match = re.search(rf'/static/{re.escape(asset)}\?v=([0-9a-f]{{12}})', page)
+                self.assertIsNotNone(match, f'Missing versioned URL for {asset}')
+                response = client.get(match.group(0))
                 self.assertEqual(response.status_code, 200)
                 response.close()
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / 'sample.css'
+            sample.write_text('body { color: #000; }')
+            first = web._static_asset_version(tmp, 'sample.css')
+            sample.write_text('body { color: #fff; } /* updated */')
+            second = web._static_asset_version(tmp, 'sample.css')
+            self.assertEqual(len(first), 12)
+            self.assertNotEqual(first, second)
+            self.assertEqual(web._static_asset_version(tmp, '../outside.css'), '')
 
     def test_skipped_page_selection_and_partial_delete(self):
         page = (ROOT / 'module/templates/index.html').read_text()
