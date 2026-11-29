@@ -50,8 +50,10 @@
         .pulse-badge { animation: pulse 2s ease-in-out infinite; }
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
         /* Mobile safe area & bottom nav */
-        @media (max-width: 639px) {
+        @media (max-width: 639px) and (orientation: portrait) {
             main { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)) !important; }
+        }
+        @media (max-width: 639px) {
             /* Reserve top safe-area space for iOS Safari and PWA headers. */
             .sticky-header-top { top: env(safe-area-inset-top); }
         }
@@ -62,8 +64,8 @@
 </head>
 <body class="bg-gray-50 min-h-screen" x-data="app()" :class="{'navigation-fallback': navigationCollapsed}" x-cloak>
 
-    <!-- Sticky Header + Tabs Container -->
-    <div class="dashboard-header sticky top-0 z-30 sticky-header-top">
+    <!-- Sticky Header Container -->
+    <div class="dashboard-header sticky top-0 z-30 sticky-header-top" x-ref="dashboardHeader">
 
     <!-- Header -->
     <header class="app-header safe-top">
@@ -76,14 +78,17 @@
                 <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-width="2" d="M12 5v14M5 12h14"/></svg>
                 <span x-text="t('Submit download')"></span>
             </button>
-            <span class="bot-connection" role="status" aria-live="polite" tabindex="0"
-                  :title="botStatusDetails" :aria-label="botStatusDetails">
-                <span class="bot-connection-badge" :data-state="botStatus.status">
-                    <span class="bot-connection-dot" aria-hidden="true"></span>
-                    <span x-text="t('Telegram Bot')"></span>
-                    <span x-text="botStatusLabel"></span>
+            <div class="submission-status">
+                {% include 'download_metrics.html' %}
+                <span class="bot-connection" role="status" aria-live="polite" tabindex="0"
+                      :title="botStatusDetails" :aria-label="botStatusDetails">
+                    <span class="bot-connection-badge" :data-state="botStatus.status">
+                        <span class="bot-connection-dot" aria-hidden="true"></span>
+                        <span x-text="t('Telegram Bot')"></span>
+                        <span x-text="botStatusLabel"></span>
+                    </span>
                 </span>
-            </span>
+            </div>
         </div>
         <form id="submission-form" x-show="submissionExpanded" @submit.prevent="submitDownload()" class="flex flex-wrap gap-2">
             <label for="download-url" class="sr-only" x-text="t('Telegram post link')"></label>
@@ -95,98 +100,6 @@
             <p class="w-full text-xs text-gray-500" x-text="t('Submit one Telegram post link using the account already logged in on the server.')"></p>
         </form>
     </section>
-
-    <!-- Tab Navigation (Desktop Only) -->
-    <div class="download-navigation hidden sm:block bg-white border-b border-gray-100 shadow-sm"
-         :class="{'navigation-collapsed': navigationCollapsed}">
-        <div class="download-navigation-row page-container" x-ref="downloadNavigation">
-            <nav class="download-tabs flex gap-0" role="tablist" x-ref="downloadTabs">
-                <button
-                                    @click="activeTab = 'active'; selectedTasks = []"
-                                    class="shrink-0 px-4 py-3 text-sm font-medium transition-colors relative"
-                                    :class="activeTab === 'active' ? 'tab-active' : 'tab-inactive'"
-                                    :aria-selected="activeTab === 'active'"
-                                    role="tab"
-                                >
-                                    <span class="flex items-center gap-2">
-                                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
-                                        </svg>
-                                        <span data-i18n="Downloading" x-text="t('Downloading')">Downloading</span>
-                                        <span x-show="activeTasks.length > 0"
-                                              class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-md bg-blue-500 text-white min-w-[1.5rem] justify-center"
-                                              x-text="activeTasks.length"></span>
-                                    </span>
-                                </button>
-                                <button
-                                    @click="activeTab = 'pending'; selectedTasks = []"
-                                    class="shrink-0 px-4 py-3 text-sm font-medium transition-colors relative"
-                                    :class="activeTab === 'pending' ? 'tab-active' : 'tab-inactive'"
-                                    :aria-selected="activeTab === 'pending'"
-                                    role="tab"
-                                >
-                                    <span class="flex items-center gap-2">
-                                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                                        </svg>
-                                        <span data-i18n="Pending" x-text="t('Pending')">Pending</span>
-                                        <span x-show="pendingTotal > 0"
-                                              class="pulse-badge inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-md bg-amber-500 text-white min-w-[1.5rem] justify-center"
-                                              x-text="pendingTotal"></span>
-                                    </span>
-                                </button>
-                                <button
-                                    @click="showCompleted()"
-                                    class="shrink-0 px-4 py-3 text-sm font-medium transition-colors relative"
-                                    :class="activeTab === 'completed' ? 'tab-active' : 'tab-inactive'"
-                                    :aria-selected="activeTab === 'completed'"
-                                    role="tab"
-                                >
-                                    <span class="flex items-center gap-2">
-                                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                                        </svg>
-                                        <span data-i18n="Completed" x-text="t('Completed')">Completed</span>
-                                        <span x-show="completedTotal > 0"
-                                              class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-md bg-green-500 text-white min-w-[1.5rem] justify-center"
-                                              x-text="completedTotal"></span>
-                                    </span>
-                                </button>
-                <button @click="activeTab = 'skipped'; selectedTasks = []; fetchSkipped()"
-                        class="shrink-0 px-4 py-3 text-sm font-medium transition-colors"
-                        :class="activeTab === 'skipped' ? 'tab-active' : 'tab-inactive'"
-                        :aria-selected="activeTab === 'skipped'" role="tab">
-                    <span class="flex items-center gap-2">
-                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 5l10 7-10 7V5zm14 0v14"/>
-                        </svg>
-                        <span data-i18n="Skipped" x-text="t('Skipped')">Skipped</span>
-                        <span x-show="skippedTotal > 0"
-                              class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-md bg-amber-500 text-white min-w-[1.5rem] justify-center"
-                              x-text="skippedTotal"></span>
-                    </span>
-                </button>
-                                <button
-                                    @click="activeTab = 'failed'; selectedTasks = []"
-                                    class="shrink-0 px-4 py-3 text-sm font-medium transition-colors relative"
-                                    :class="activeTab === 'failed' ? 'tab-active' : 'tab-inactive'"
-                                    :aria-selected="activeTab === 'failed'"
-                                    role="tab"
-                                >
-                                    <span class="flex items-center gap-2">
-                                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z"/>
-                                        </svg>
-                                        <span data-i18n="Failed" x-text="t('Failed')">Failed</span>
-                                        <span x-show="failedTasks.length > 0"
-                                              class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-md bg-red-500 text-white min-w-[1.5rem] justify-center"
-                                              x-text="failedTasks.length"></span>
-                                    </span>
-                                </button>
-            </nav>
-            {% include 'download_metrics.html' %}
-        </div>
-    </div>
 
     <!-- Batch Action Bar -->
     <div x-show="selectedTasks.length > 0" x-transition class="batch-bar bg-blue-50 border-b border-blue-100">
@@ -216,13 +129,107 @@
         </div>
     </div>
 
-    <!-- End Sticky Header + Tabs Container -->
+    <!-- End Sticky Header Container -->
     </div>
 
-    <!-- Main Content -->
-    <main class="dashboard-main page-container py-6"
-          @touchstart.passive="startSearchPull($event)" @touchmove="moveSearchPull($event)"
-          @touchend="searchPull = null" @touchcancel="searchPull = null">
+    <!-- Dashboard Workspace -->
+    <div class="dashboard-shell">
+        <!-- Tab Navigation (Top bar in portrait >= 640px; Side rail in landscape) -->
+        <aside class="download-navigation hidden sm:block bg-white border-b border-gray-100 shadow-sm"
+               :class="{'navigation-collapsed': navigationCollapsed}" aria-label="Task categories">
+            <div class="download-navigation-row page-container" x-ref="downloadNavigation">
+                <nav class="download-tabs flex gap-0" role="tablist"
+                     :aria-orientation="navigationSide ? 'vertical' : 'horizontal'" x-ref="downloadTabs">
+                    <button
+                                        @click="activeTab = 'active'; selectedTasks = []"
+                                        class="shrink-0 px-4 py-3 text-sm font-medium transition-colors relative"
+                                        :class="activeTab === 'active' ? 'tab-active' : 'tab-inactive'"
+                                        :aria-selected="activeTab === 'active'"
+                                        role="tab"
+                                    >
+                                        <span class="download-tab-content flex items-center gap-2">
+                                            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                                            </svg>
+                                            <span class="download-tab-label" data-i18n="Downloading" x-text="t('Downloading')">Downloading</span>
+                                            <span x-show="activeTasks.length > 0"
+                                                  class="download-tab-badge inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-md bg-blue-500 text-white min-w-[1.5rem] justify-center"
+                                                  x-text="activeTasks.length"></span>
+                                        </span>
+                                    </button>
+                                    <button
+                                        @click="activeTab = 'pending'; selectedTasks = []"
+                                        class="shrink-0 px-4 py-3 text-sm font-medium transition-colors relative"
+                                        :class="activeTab === 'pending' ? 'tab-active' : 'tab-inactive'"
+                                        :aria-selected="activeTab === 'pending'"
+                                        role="tab"
+                                    >
+                                        <span class="download-tab-content flex items-center gap-2">
+                                            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                            </svg>
+                                            <span class="download-tab-label" data-i18n="Pending" x-text="t('Pending')">Pending</span>
+                                            <span x-show="pendingTotal > 0"
+                                                  class="download-tab-badge pulse-badge inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-md bg-amber-500 text-white min-w-[1.5rem] justify-center"
+                                                  x-text="pendingTotal"></span>
+                                        </span>
+                                    </button>
+                                    <button
+                                        @click="showCompleted()"
+                                        class="shrink-0 px-4 py-3 text-sm font-medium transition-colors relative"
+                                        :class="activeTab === 'completed' ? 'tab-active' : 'tab-inactive'"
+                                        :aria-selected="activeTab === 'completed'"
+                                        role="tab"
+                                    >
+                                        <span class="download-tab-content flex items-center gap-2">
+                                            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                            </svg>
+                                            <span class="download-tab-label" data-i18n="Completed" x-text="t('Completed')">Completed</span>
+                                            <span x-show="completedTotal > 0"
+                                                  class="download-tab-badge inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-md bg-green-500 text-white min-w-[1.5rem] justify-center"
+                                                  x-text="completedTotal"></span>
+                                        </span>
+                                    </button>
+                    <button @click="activeTab = 'skipped'; selectedTasks = []; fetchSkipped()"
+                            class="shrink-0 px-4 py-3 text-sm font-medium transition-colors"
+                            :class="activeTab === 'skipped' ? 'tab-active' : 'tab-inactive'"
+                            :aria-selected="activeTab === 'skipped'" role="tab">
+                        <span class="download-tab-content flex items-center gap-2">
+                            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 5l10 7-10 7V5zm14 0v14"/>
+                            </svg>
+                            <span class="download-tab-label" data-i18n="Skipped" x-text="t('Skipped')">Skipped</span>
+                            <span x-show="skippedTotal > 0"
+                                  class="download-tab-badge inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-md bg-amber-500 text-white min-w-[1.5rem] justify-center"
+                                  x-text="skippedTotal"></span>
+                        </span>
+                    </button>
+                                    <button
+                                        @click="activeTab = 'failed'; selectedTasks = []"
+                                        class="shrink-0 px-4 py-3 text-sm font-medium transition-colors relative"
+                                        :class="activeTab === 'failed' ? 'tab-active' : 'tab-inactive'"
+                                        :aria-selected="activeTab === 'failed'"
+                                        role="tab"
+                                    >
+                                        <span class="download-tab-content flex items-center gap-2">
+                                            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z"/>
+                                            </svg>
+                                            <span class="download-tab-label" data-i18n="Failed" x-text="t('Failed')">Failed</span>
+                                            <span x-show="failedTasks.length > 0"
+                                                  class="download-tab-badge inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded-md bg-red-500 text-white min-w-[1.5rem] justify-center"
+                                                  x-text="failedTasks.length"></span>
+                                        </span>
+                                    </button>
+                </nav>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="dashboard-main page-container py-6"
+              @touchstart.passive="startSearchPull($event)" @touchmove="moveSearchPull($event)"
+              @touchend="searchPull = null" @touchcancel="searchPull = null">
         <div class="task-tools mb-5" :class="{'search-expanded': taskSearchExpanded || taskSearch.trim()}">
             <div id="task-search-panel" class="task-search">
                 <label for="task-search" class="sr-only" x-text="t('Search task ID or filename...')"></label>
@@ -351,7 +358,8 @@
         {% endcall %}
         {% endfor %}
         {{ task_list_status() }}
-    </main>
+        </main>
+    </div>
 
     <!-- Delete Confirmation Modal -->
     <div x-show="deleteModal.show" x-transition:enter="fade-in" x-transition:leave="transition ease-in duration-200" x-transition:leave-start="opacity-100" x-transition:leave-end="opacity-0"
@@ -575,6 +583,7 @@
             scrollListener: null,
             scrollCheckQueued: false,
             navigationCollapsed: false,
+            navigationSide: false,
             navigationObserver: null,
             navigationResizeListener: null,
             toast: { show: false, message: '', type: 'success' },
@@ -631,17 +640,30 @@
                 if (this.disposed) return;
                 const tabs = this.$refs.downloadTabs;
                 if (!tabs) return;
+                const header = this.$refs.dashboardHeader;
+                if (header && typeof document !== 'undefined') {
+                    document.documentElement.style.setProperty('--dashboard-header-height', `${header.offsetHeight}px`);
+                }
+                const landscape = window.matchMedia('(orientation: landscape)').matches;
+                this.navigationSide = landscape;
+                if (landscape) {
+                    this.navigationCollapsed = false;
+                    return;
+                }
                 const portraitPhone = window.matchMedia('(max-width: 639px) and (orientation: portrait)').matches;
                 this.navigationCollapsed = portraitPhone || tabs.scrollWidth > tabs.clientWidth + 1;
             },
 
             observeNavigation() {
                 if (this.disposed) return;
+                const header = this.$refs.dashboardHeader;
                 const row = this.$refs.downloadNavigation;
                 const tabs = this.$refs.downloadTabs;
-                // Keep the hidden top row measurable so wider layouts can restore it.
+                // Keep the hidden top row measurable so wider portrait layouts can restore it.
                 this.navigationObserver = new ResizeObserver(() => this.updateNavigationLayout());
-                for (const element of [row, tabs, ...tabs.children]) this.navigationObserver.observe(element);
+                for (const element of [header, row, tabs, ...tabs.children]) {
+                    if (element) this.navigationObserver.observe(element);
+                }
                 this.navigationResizeListener = () => this.updateNavigationLayout();
                 window.addEventListener('resize', this.navigationResizeListener);
                 this.updateNavigationLayout();
