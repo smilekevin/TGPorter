@@ -34,15 +34,23 @@ class BotReconnectLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def cleanup_tasks(self):
         self.release.set()
         tasks = [getattr(self.backend, "_bot_reconnect_task", None),
-                 self.backend.heartbeat_task, *self.client.dispatcher.handler_worker_tasks]
+                 self.backend.heartbeat_task,
+                 *(task for task in self.client.dispatcher.handler_worker_tasks
+                   if isinstance(task, asyncio.Task))]
         tasks = [task for task in tasks if task is not None]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def start_client(self):
+        async def worker():
+            while await self.client.dispatcher.updates_queue.get() is not None:
+                pass
+
         self.client.session = SimpleNamespace(stop=AsyncMock())
         self.client.is_connected = self.client.is_initialized = True
+        self.client.dispatcher.handler_worker_tasks = [asyncio.create_task(worker())]
+        self.client.dispatcher.groups[0] = [SimpleNamespace()]
 
     async def reconnect(self):
         return await asyncio.wait_for(self.backend._reconnect_bot(), 0.5)
@@ -173,6 +181,116 @@ class BotReconnectLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.client.is_initialized)
         self.assertIsNone(self.backend._bot_reconnect_task)
 
+    async def test_failed_updates_watchdog_does_not_abort_bot_reconnect(self):
+        async def crashed_watchdog():
+            raise TimeoutError('Failed to invoke "updates.GetState" after 10 retries')
+
+        watchdog = asyncio.create_task(crashed_watchdog())
+        await asyncio.gather(watchdog, return_exceptions=True)
+        self.client.updates_watchdog_task = watchdog
+        self.client.dispatcher.groups[0] = [SimpleNamespace()]
+        self.assertTrue(await self.reconnect())
+        self.assertIsNone(self.client.updates_watchdog_task)
+        self.assertFalse(self.client.updates_watchdog_event.is_set())
+        self.assertTrue(self.client.is_initialized)
+        self.backend._register_bot_handlers.assert_called_once()
+        self.client.start.assert_awaited_once()
+
+    async def test_hung_updates_watchdog_is_cancelled_during_reconnect(self):
+        cancelled = asyncio.Event()
+
+        async def hung_watchdog():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        self.client.updates_watchdog_task = asyncio.create_task(hung_watchdog())
+        await asyncio.sleep(0)
+        self.assertTrue(await self.reconnect())
+        self.assertTrue(cancelled.is_set())
+        self.assertIsNone(self.client.updates_watchdog_task)
+        self.assertTrue(self.client.is_initialized)
+        self.client.start.assert_awaited_once()
+
+    async def test_partial_start_failure_closes_transport_and_preserves_clean_retry(self):
+        async def fail_during_get_me():
+            self.client.session = SimpleNamespace(stop=AsyncMock())
+            self.client.is_connected = True
+            self.client.is_initialized = False
+            raise TimeoutError("get_me timed out")
+
+        self.client.start.side_effect = fail_during_get_me
+        self.assertFalse(await self.reconnect())
+        self.assertFalse(self.client.is_connected)
+        self.assertFalse(self.client.is_initialized)
+        self.backend._register_bot_handlers.assert_called_once()
+        self.client.start.side_effect = self.start_client
+        self.assertTrue(await self.reconnect())
+        self.assertTrue(self.client.is_connected)
+        self.assertTrue(self.client.is_initialized)
+        self.backend._register_bot_handlers.assert_called_once()
+
+    async def test_partial_initialize_failure_stops_workers_and_reregisters_on_retry(self):
+        async def fail_during_recover_gaps():
+            self.client.session = SimpleNamespace(stop=AsyncMock())
+            self.client.is_connected = True
+            self.client.is_initialized = False
+
+            async def worker():
+                self.assertIsNone(await self.client.dispatcher.updates_queue.get())
+
+            self.client.dispatcher.handler_worker_tasks.append(asyncio.create_task(worker()))
+            raise TimeoutError("recover_gaps timed out")
+
+        self.client.start.side_effect = fail_during_recover_gaps
+        self.assertFalse(await self.reconnect())
+        self.assertFalse(self.client.is_connected)
+        self.assertFalse(self.client.dispatcher.handler_worker_tasks)
+        self.assertEqual(self.client.dispatcher.updates_queue.qsize(), 0)
+        self.client.start.side_effect = self.start_client
+        self.assertTrue(await self.reconnect())
+        self.assertEqual(self.backend._register_bot_handlers.call_count, 2)
+
+    async def test_leftover_stop_sentinels_are_drained_while_keeping_updates(self):
+        received = []
+        done = asyncio.Event()
+
+        async def start_and_consume():
+            async def worker():
+                while (item := await self.client.dispatcher.updates_queue.get()) is not None:
+                    received.append(item)
+                    done.set()
+
+            self.client.session = SimpleNamespace(stop=AsyncMock())
+            self.client.is_connected = self.client.is_initialized = True
+            self.client.dispatcher.handler_worker_tasks = [asyncio.create_task(worker())]
+            self.client.dispatcher.groups[0] = [SimpleNamespace()]
+
+        self.client.start.side_effect = start_and_consume
+        self.client.dispatcher.updates_queue.put_nowait(None)
+        self.client.dispatcher.updates_queue.put_nowait(("update", {}, {}))
+        self.client.dispatcher.updates_queue.put_nowait(None)
+        self.assertTrue(await self.reconnect())
+        await asyncio.wait_for(done.wait(), 1)
+        self.assertEqual(received, [("update", {}, {})])
+        self.assertFalse(self.client.dispatcher.handler_worker_tasks[0].done())
+
+    async def test_shutdown_drains_failed_updates_watchdog_cleanly(self):
+        async def crashed_watchdog():
+            raise ConnectionError("offline watchdog")
+
+        watchdog = asyncio.create_task(crashed_watchdog())
+        await asyncio.gather(watchdog, return_exceptions=True)
+        self.client.updates_watchdog_task = watchdog
+        with patch.object(bot, "_bot", self.backend), \
+                patch.object(self.backend, "update_config"), \
+                patch.object(self.backend, "stop_task"):
+            await asyncio.wait_for(bot.stop_download_bot(), 1)
+        self.assertFalse(self.client.is_connected)
+        self.assertFalse(self.client.is_initialized)
+        self.assertIsNone(self.client.updates_watchdog_task)
+
 
 class BotHeartbeatTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -183,9 +301,13 @@ class BotHeartbeatTests(unittest.IsolatedAsyncioTestCase):
         sink = logger.add(lambda message: self.logs.append(str(message)))
         self.addCleanup(logger.remove, sink)
         self.backend.bot = SimpleNamespace(
-            is_connected=True, invoke=AsyncMock(side_effect=self.pong),
+            is_connected=True, is_initialized=True, invoke=AsyncMock(side_effect=self.pong),
             stop=AsyncMock(), start=AsyncMock(), disconnect=AsyncMock(),
-            dispatcher=SimpleNamespace(handler_worker_tasks=[], updates_queue=asyncio.Queue()),
+            dispatcher=SimpleNamespace(
+                handler_worker_tasks=[SimpleNamespace(done=lambda: False)],
+                groups={0: [SimpleNamespace()]},
+                updates_queue=asyncio.Queue(),
+            ),
             add_handler=Mock(),
         )
         self.reconnect = AsyncMock(return_value=True)
@@ -293,6 +415,9 @@ class BotHeartbeatTests(unittest.IsolatedAsyncioTestCase):
         client = pyrogram.Client("offline-heartbeat", api_id=1, api_hash="offline", in_memory=True)
         self.addCleanup(client.executor.shutdown)
         client.is_connected = True
+        client.is_initialized = True
+        client.dispatcher.handler_worker_tasks = [SimpleNamespace(done=lambda: False)]
+        client.dispatcher.groups[0] = [SimpleNamespace()]
         client.session = Session(client, 2, "149.154.167.51", 443, b"k" * 256, False)
         client.session.is_started.set()
         client.session.send = AsyncMock(side_effect=send)
@@ -547,3 +672,30 @@ class BotHeartbeatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(names.count("help_command"), 2)  # /help and /start
         self.backend.bot.stop.assert_awaited_once()
         self.backend.bot.start.assert_awaited_once()
+
+    async def test_heartbeat_detects_dead_dispatcher_even_when_ping_succeeds(self):
+        cases = [
+            ("zero_workers", lambda b: setattr(b.dispatcher, "handler_worker_tasks", [])),
+            ("exited_workers", lambda b: setattr(
+                b.dispatcher, "handler_worker_tasks", [SimpleNamespace(done=lambda: True)])),
+            ("uninitialized", lambda b: setattr(b, "is_initialized", False)),
+            ("missing_handlers", lambda b: setattr(b.dispatcher, "groups", {})),
+        ]
+        for label, break_bot in cases:
+            with self.subTest(case=label):
+                self.logs.clear()
+                self.reconnect.reset_mock()
+                self.backend._heartbeat_failures = 0
+                self.backend._bot_reconnect_after = 0.0
+                self.backend.bot.is_initialized = True
+                self.backend.bot.dispatcher.handler_worker_tasks = [SimpleNamespace(done=lambda: False)]
+                self.backend.bot.dispatcher.groups = {0: [SimpleNamespace()]}
+                await self.backend._check_bot_health()
+                self.assertEqual(self.backend.get_connection_status()["status"], "connected")
+                break_bot(self.backend.bot)
+                self.assertEqual(self.backend.get_connection_status()["status"], "unresponsive")
+                await self.backend._check_bot_health()
+                self.assertGreaterEqual(self.backend._heartbeat_failures, 1)
+                self.assertTrue(any("Bot heartbeat unhealthy:" in line for line in self.logs))
+                self.assertFalse(any("Bot heartbeat OK:" in line for line in self.logs[1:]))
+                self.reconnect.assert_awaited_once()

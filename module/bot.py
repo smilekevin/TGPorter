@@ -223,6 +223,7 @@ class DownloadBot:
         self._heartbeat_failures = 0
         self._bot_reconnect_after = 0.0
         self._bot_reconnect_task = None
+        self._bot_handlers_cleared = False
         self._last_message_at = None
         self._active_handlers = {}
         self._message_store = None
@@ -296,6 +297,8 @@ class DownloadBot:
             status = "disconnected"
         elif remaining:
             status = "flood_wait"
+        elif status == "connected" and self._bot_dispatch_issue() is not None:
+            status = "unresponsive"
         elif status == "connected" and (
                 checked is None or time.monotonic() - checked >
                 _BOT_HEARTBEAT_INTERVAL + _BOT_HEARTBEAT_TIMEOUT):
@@ -304,6 +307,29 @@ class DownloadBot:
         snapshot["flood_wait_remaining"] = remaining
         snapshot["heartbeat_interval"] = _BOT_HEARTBEAT_INTERVAL
         return snapshot
+
+    def _bot_dispatch_issue(self):
+        """Return why the Bot cannot dispatch updates, or None when dispatch is healthy."""
+        bot_client = self.bot
+        if bot_client is None:
+            return "bot client missing"
+        if getattr(bot_client, "is_initialized", True) is not True:
+            return "bot client not initialized"
+        if getattr(bot_client, "no_updates", False):
+            return None
+        dispatcher = getattr(bot_client, "dispatcher", None)
+        if dispatcher is None:
+            return None
+        expected_workers = getattr(bot_client, "workers", None)
+        workers = getattr(dispatcher, "handler_worker_tasks", None)
+        if workers is not None and (expected_workers is None or expected_workers > 0):
+            snapshot = tuple(workers)
+            if sum(not task.done() for task in snapshot) == 0:
+                return f"dispatcher has no live workers (0/{len(snapshot)})"
+        groups = getattr(dispatcher, "groups", None)
+        if groups is not None and not any(tuple(groups.values())):
+            return "dispatcher has no registered handlers"
+        return None
 
     def _publish_connection_status(self, status, *, checked=False, rtt_ms=None):
         """Publish one coherent observation for read-only WebUI queries."""
@@ -366,6 +392,7 @@ class DownloadBot:
             return
         started = time.monotonic()
         ping_id = time.monotonic_ns() & ((1 << 63) - 1)
+        dispatch_issue = None
         try:
             async with asyncio.timeout(_BOT_HEARTBEAT_TIMEOUT):
                 # Kurigram counts total attempts here; zero skips the send entirely.
@@ -389,28 +416,41 @@ class DownloadBot:
                            self._heartbeat_failures, _BOT_HEARTBEAT_FAILURES,
                            getattr(self.bot, "is_connected", False))
         else:
-            if self._heartbeat_failures:
-                logger.info("Bot heartbeat recovered: failed_probes={}", self._heartbeat_failures)
-            self._heartbeat_failures = 0
-            now = time.monotonic()
-            self._publish_connection_status(
-                "connected", checked=True, rtt_ms=round((now - started) * 1000))
+            dispatch_issue = self._bot_dispatch_issue()
             dispatcher = getattr(self.bot, "dispatcher", None)
-            workers = getattr(dispatcher, "handler_worker_tasks", [])
+            workers = tuple(getattr(dispatcher, "handler_worker_tasks", ()))
             queue = getattr(dispatcher, "updates_queue", None)
-            oldest_name, oldest_start = min(
-                self._active_handlers.values(), key=lambda value: value[1], default=("none", now))
-            logger.info(
-                "Bot heartbeat OK: rtt_ms={:.0f} connected={} update_queue={} workers_alive={}/{} "
-                "active_handlers={} oldest_handler_s={:.0f} oldest_handler={} last_message_age_s={}",
-                (now - started) * 1000, getattr(self.bot, "is_connected", False),
-                queue.qsize() if queue is not None else 0,
-                sum(not task.done() for task in workers), len(workers),
-                len(self._active_handlers), now - oldest_start, oldest_name,
-                round(now - self._last_message_at) if self._last_message_at is not None else "none")
+            now = time.monotonic()
+            if dispatch_issue is not None:
+                self._heartbeat_failures += 1
+                self._publish_connection_status("unresponsive", checked=True)
+                logger.warning(
+                    "Bot heartbeat unhealthy: reason={} connected={} initialized={} "
+                    "update_queue={} workers_alive={}/{}",
+                    dispatch_issue, getattr(self.bot, "is_connected", False),
+                    getattr(self.bot, "is_initialized", None),
+                    queue.qsize() if queue is not None else 0,
+                    sum(not task.done() for task in workers), len(workers))
+            else:
+                if self._heartbeat_failures:
+                    logger.info("Bot heartbeat recovered: failed_probes={}", self._heartbeat_failures)
+                self._heartbeat_failures = 0
+                self._publish_connection_status(
+                    "connected", checked=True, rtt_ms=round((now - started) * 1000))
+                oldest_name, oldest_start = min(
+                    self._active_handlers.values(), key=lambda value: value[1], default=("none", now))
+                logger.info(
+                    "Bot heartbeat OK: rtt_ms={:.0f} connected={} update_queue={} workers_alive={}/{} "
+                    "active_handlers={} oldest_handler_s={:.0f} oldest_handler={} last_message_age_s={}",
+                    (now - started) * 1000, getattr(self.bot, "is_connected", False),
+                    queue.qsize() if queue is not None else 0,
+                    sum(not task.done() for task in workers), len(workers),
+                    len(self._active_handlers), now - oldest_start, oldest_name,
+                    round(now - self._last_message_at) if self._last_message_at is not None else "none")
 
         # This loop owns reconnects so slow progress reports cannot prevent recovery.
-        if (self._heartbeat_failures >= _BOT_HEARTBEAT_FAILURES
+        if (dispatch_issue is not None
+                or self._heartbeat_failures >= _BOT_HEARTBEAT_FAILURES
                 or _bot_conn_errors["count"] >= _BOT_RECONNECT_THRESHOLD):
             await self._attempt_bot_reconnect()
 
@@ -1280,6 +1320,7 @@ class DownloadBot:
                 & self._allowed_user_filter,
             )
         )
+        self._bot_handlers_cleared = False
 
     async def _reconnect_bot(self):
         """Wait a bounded interval without cancelling SDK workers on timeout."""
@@ -1310,8 +1351,9 @@ class DownloadBot:
                 return False
             # stop() clears handlers; reinstall them before offline update replay.
             # Failed connection attempts leave the installed handlers intact.
-            if handlers_cleared:
+            if handlers_cleared or self._bot_handlers_cleared:
                 self._register_bot_handlers()
+                self._bot_handlers_cleared = False
             await asyncio.sleep(0)
             stage = "start"
             logger.warning("Attempting bot reconnect: start()...")
@@ -1320,27 +1362,84 @@ class DownloadBot:
             return True
         except Exception as e:
             logger.error("Bot reconnect failed: stage={} error={}", stage, type(e).__name__)
+            dispatcher = getattr(self.bot, "dispatcher", None)
+            if (stage == "start" and not getattr(self.bot, "is_initialized", False)
+                    and (getattr(self.bot, "is_connected", False)
+                         or bool(getattr(dispatcher, "handler_worker_tasks", [])))):
+                # Kurigram's start() leaves the transport open if get_me() or
+                # initialize() fails after connect(). Close it so updates are
+                # not dropped into an uninitialized queue during backoff.
+                try:
+                    await self._stop_bot_client()
+                except Exception as cleanup_error:
+                    logger.warning("Bot partial-start cleanup failed: error={}", type(cleanup_error).__name__)
             return False
+
+    async def _stop_bot_updates_watchdog(self):
+        """Cancel and drain Kurigram's updates_watchdog before stop() so a prior error cannot abort cleanup."""
+        watchdog = getattr(self.bot, "updates_watchdog_task", None)
+        if watchdog is None:
+            return
+        event = getattr(self.bot, "updates_watchdog_event", None)
+        if event is not None:
+            event.set()
+        if not watchdog.done():
+            watchdog.cancel()
+        try:
+            await watchdog
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+        except Exception as error:
+            logger.warning("Bot updates watchdog stopped with error: {}", type(error).__name__)
+        finally:
+            self.bot.updates_watchdog_task = None
+            if event is not None:
+                event.clear()
+
+    @staticmethod
+    def _drain_dispatcher_sentinels(dispatcher):
+        """Remove leftover stop sentinels so newly started workers do not exit immediately."""
+        queue = getattr(dispatcher, "updates_queue", None)
+        if queue is None:
+            return
+        pending = []
+        while not queue.empty():
+            item = queue.get_nowait()
+            if item is not None:
+                pending.append(item)
+        for item in pending:
+            queue.put_nowait(item)
 
     async def _stop_bot_client(self):
         """Close initialized and partially started clients without faking SDK state."""
+        dispatcher = getattr(self.bot, "dispatcher", None)
+        await self._stop_bot_updates_watchdog()
         if getattr(self.bot, "is_initialized", True):
-            await self.bot.stop()
+            had_groups = bool(getattr(dispatcher, "groups", None))
+            try:
+                await self.bot.stop()
+            finally:
+                if had_groups and not getattr(dispatcher, "groups", None):
+                    self._bot_handlers_cleared = True
+            self._drain_dispatcher_sentinels(dispatcher)
             return True
         # initialize() starts dispatcher workers before setting is_initialized.
         # A failed gap replay can leave those workers alive after start() fails.
-        dispatcher = getattr(self.bot, "dispatcher", None)
         handlers_cleared = bool(getattr(dispatcher, "handler_worker_tasks", []))
         if handlers_cleared:
             await dispatcher.stop()
-        if self.bot.is_connected:
+            self._bot_handlers_cleared = True
+        if getattr(self.bot, "is_connected", False):
             await self.bot.disconnect()
         else:
             session = getattr(self.bot, "session", None)
             if session is not None:
                 await session.stop()
-            if getattr(self.bot.storage, "conn", None) is not None:
-                await self.bot.storage.close()
+            storage = getattr(self.bot, "storage", None)
+            if getattr(storage, "conn", None) is not None:
+                await storage.close()
+        self._drain_dispatcher_sentinels(dispatcher)
         return handlers_cleared
 
 
